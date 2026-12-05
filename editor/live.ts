@@ -80,8 +80,27 @@ class BulletWidget extends WidgetType {
   }
   toDOM() {
     const dom = document.createElement('span')
-    dom.className = `cm-bullet cm-bullet-${this.depth % BULLETS.length}`
-    dom.textContent = BULLETS[this.depth % BULLETS.length]
+    dom.className = 'cm-list-marker'
+    const glyph = dom.appendChild(document.createElement('span'))
+    glyph.className = `cm-bullet cm-bullet-${this.depth % BULLETS.length}`
+    glyph.textContent = BULLETS[this.depth % BULLETS.length]
+    return dom
+  }
+}
+
+class OrderedMarkWidget extends WidgetType {
+  constructor(readonly label: string, readonly depth: number) {
+    super()
+  }
+  eq(other: OrderedMarkWidget) {
+    return other.label === this.label && other.depth === this.depth
+  }
+  toDOM() {
+    const dom = document.createElement('span')
+    dom.className = 'cm-list-marker'
+    const label = dom.appendChild(document.createElement('span'))
+    label.className = `cm-ol-mark cm-ol-mark-${this.depth % 2}`
+    label.textContent = this.label
     return dom
   }
 }
@@ -118,6 +137,51 @@ class CalloutTitleWidget extends WidgetType {
     const callout = CALLOUTS[this.kind]
     dom.className = 'cm-callout-title'
     dom.innerHTML = `<span class="cm-callout-icon">${callout.icon}</span>${callout.label}`
+    return dom
+  }
+}
+
+class ImageWidget extends WidgetType {
+  constructor(readonly src: string, readonly alt: string) {
+    super()
+  }
+  eq(other: ImageWidget) {
+    return other.src === this.src && other.alt === this.alt
+  }
+  toDOM(view: any) {
+    const dom = document.createElement('span')
+    dom.addEventListener('mousedown', (event) => {
+      event.preventDefault()
+      const copy = (event.target as HTMLElement).closest('.cm-image-copy')
+      if (!copy) return focusAt(view, dom)
+      navigator.clipboard.writeText(this.src).then(() => {
+        copy.textContent = 'Copied'
+        setTimeout(() => (copy.textContent = 'Copy'), 1200)
+      })
+    })
+    if (/^data:image\//i.test(this.src)) {
+      dom.className = 'cm-image'
+      const img = document.createElement('img')
+      img.src = this.src
+      img.alt = this.alt
+      img.addEventListener('load', () => view.requestMeasure())
+      dom.append(img)
+      return dom
+    }
+    dom.className = 'cm-image-card'
+    dom.title = this.src
+    const icon = document.createElement('span')
+    icon.className = 'cm-image-icon'
+    icon.textContent = '▣'
+    const text = document.createElement('span')
+    text.className = 'cm-image-text'
+    const name = this.src.split(/[\\/]/).pop() || this.src
+    text.textContent = this.alt ? `${this.alt} · ${name}` : name
+    const copy = document.createElement('span')
+    copy.className = 'cm-image-copy'
+    copy.textContent = 'Copy'
+    copy.title = 'Copy the image path'
+    dom.append(icon, text, copy)
     return dom
   }
 }
@@ -212,6 +276,16 @@ function build(state: any, focused: boolean) {
           }
           return false
         }
+        case 'Image': {
+          const marks = node.getChildren('LinkMark')
+          const url = node.getChild('URL')
+          if (marks.length < 2 || !url) return
+          if (!touches(from, to)) {
+            const alt = marks[1].from > marks[0].to ? doc.sliceString(marks[0].to, marks[1].from) : ''
+            out.push(Decoration.replace({ widget: new ImageWidget(doc.sliceString(url.from, url.to), alt) }).range(from, to))
+          }
+          return false
+        }
         case 'URL':
         case 'Autolink': {
           const href = doc.sliceString(from, to).replace(/^<|>$/g, '')
@@ -243,16 +317,25 @@ function build(state: any, focused: boolean) {
           for (let p = list?.parent; p; p = p.parent) if (p.name === 'BulletList' || p.name === 'OrderedList') depth++
           const task = item?.getChild('Task')
           if (lineActive(from)) return
+          const row = doc.lineAt(from)
+          const end = to < row.to && doc.sliceString(to, to + 1) === ' ' ? to + 1 : to
+          const label = doc.sliceString(from, to)
+          const width = task ? '1.35em' : list?.name === 'BulletList' ? '1.2em' : `calc(${label.length}ch + 0.35em)`
+          if (/^\s*$/.test(doc.sliceString(row.from, from))) {
+            out.push(Decoration.line({ class: 'cm-list-line', attributes: { style: `--indent: ${depth * 1.6}em; --marker: ${width}` } }).range(row.from))
+            if (from > row.from) out.push(hidden.range(row.from, from))
+          }
           if (task) hide(from, to)
-          else if (list?.name === 'BulletList') out.push(Decoration.replace({ widget: new BulletWidget(depth) }).range(from, to))
-          else out.push(mark(`cm-ol-mark cm-ol-mark-${depth % 2}`).range(from, to))
+          else if (list?.name === 'BulletList') out.push(Decoration.replace({ widget: new BulletWidget(depth) }).range(from, end))
+          else out.push(Decoration.replace({ widget: new OrderedMarkWidget(label, depth) }).range(from, end))
           return
         }
         case 'TaskMarker': {
           const checked = /x/i.test(doc.sliceString(from, to))
           const end = doc.lineAt(from).to
           if (checked && end > to) out.push(mark('cm-task-done').range(to, end))
-          if (!lineActive(from)) out.push(Decoration.replace({ widget: new CheckboxWidget(checked) }).range(from, to))
+          const next = end > to && doc.sliceString(to, to + 1) === ' ' ? to + 1 : to
+          if (!lineActive(from)) out.push(Decoration.replace({ widget: new CheckboxWidget(checked) }).range(from, next))
           return
         }
         case 'HorizontalRule': {
