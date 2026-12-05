@@ -14,6 +14,26 @@ const BULLETS = ['●', '◆', '▶', '–']
 export const setFocused = StateEffect.define<boolean>()
 export const refresh = StateEffect.define<null>()
 
+function copyText(text: string): boolean {
+  const box = document.createElement('textarea')
+  box.value = text
+  box.setAttribute('readonly', '')
+  box.style.cssText = 'position:fixed;top:0;left:0;opacity:0;pointer-events:none'
+  document.body.append(box)
+  box.select()
+  let copied = false
+  try {
+    copied = document.execCommand('copy')
+  } catch {}
+  box.remove()
+  return copied
+}
+
+function flash(label: Element, copied: boolean) {
+  label.textContent = copied ? 'Copied' : 'Copy failed'
+  setTimeout(() => (label.textContent = 'Copy'), 1200)
+}
+
 function focusAt(view: any, dom: HTMLElement) {
   view.dispatch({ selection: { anchor: view.posAtDOM(dom) } })
   view.focus()
@@ -34,11 +54,7 @@ class BlockWidget extends WidgetType {
       const copy = (event.target as HTMLElement).closest('button.copy')
       event.preventDefault()
       if (!copy) return focusAt(view, dom)
-      const code = dom.querySelector('code')?.textContent ?? ''
-      navigator.clipboard.writeText(code).then(() => {
-        copy.textContent = 'Copied'
-        setTimeout(() => (copy.textContent = 'Copy'), 1200)
-      })
+      flash(copy, copyText(dom.querySelector('code')?.textContent ?? ''))
     })
     return dom
   }
@@ -154,10 +170,7 @@ class ImageWidget extends WidgetType {
       event.preventDefault()
       const copy = (event.target as HTMLElement).closest('.cm-image-copy')
       if (!copy) return focusAt(view, dom)
-      navigator.clipboard.writeText(this.src).then(() => {
-        copy.textContent = 'Copied'
-        setTimeout(() => (copy.textContent = 'Copy'), 1200)
-      })
+      flash(copy, copyText(this.src))
     })
     if (/^data:image\//i.test(this.src)) {
       dom.className = 'cm-image'
