@@ -22,13 +22,18 @@ const ZOOM_KEY = 'reader.zoom'
 const ZOOM_MIN = 0.6
 const ZOOM_MAX = 2.4
 const ZOOM_STEP = 0.1
+const THEME_KEY = 'reader.theme'
+const THEMES = [
+  { id: 'soft', name: 'Soft' },
+  { id: 'classic', name: 'Classic' }
+]
 
 const fromOrca = Annotation.define<boolean>()
 
 const markdownStyle = HighlightStyle.define([
   { tag: tags.processingInstruction, color: 'var(--muted)' },
   { tag: tags.meta, color: 'var(--muted)' },
-  { tag: tags.url, color: 'var(--blue)' },
+  { tag: tags.url, color: 'var(--link)' },
   { tag: tags.contentSeparator, color: 'var(--muted)' },
   { tag: tags.quote, color: 'var(--quote-fg)' }
 ])
@@ -92,6 +97,7 @@ orca.on('theme', () => view.dispatch({ effects: refresh.of(null) }))
 const control = document.createElement('div')
 control.className = 'zoom-control'
 control.innerHTML =
+  '<button type="button" data-zoom="theme" class="theme-button" aria-label="Choose theme" aria-haspopup="menu"></button>' +
   '<button type="button" data-zoom="out" aria-label="Zoom out">−</button>' +
   '<button type="button" data-zoom="reset" class="zoom-value" aria-label="Reset zoom">100%</button>' +
   '<button type="button" data-zoom="in" aria-label="Zoom in">+</button>'
@@ -121,12 +127,67 @@ function applyZoom(next: number) {
 
 applyZoom(zoom)
 
+const themeButton = control.querySelector('.theme-button') as HTMLElement
+const themeMenu = document.createElement('div')
+themeMenu.className = 'theme-menu'
+themeMenu.setAttribute('role', 'menu')
+themeMenu.hidden = true
+themeMenu.innerHTML = THEMES.map(
+  (theme) => `<button type="button" role="menuitemradio" data-theme="${theme.id}">${theme.name}</button>`
+).join('')
+document.body.append(themeMenu)
+
+function readTheme(): string {
+  try {
+    const saved = localStorage.getItem(THEME_KEY)
+    return THEMES.some((theme) => theme.id === saved) ? (saved as string) : THEMES[0].id
+  } catch {
+    return THEMES[0].id
+  }
+}
+
+function applyTheme(id: string) {
+  document.documentElement.dataset.readerTheme = id
+  themeButton.textContent = `${THEMES.find((theme) => theme.id === id)?.name} ▾`
+  for (const item of themeMenu.querySelectorAll('button')) item.setAttribute('aria-checked', String(item.dataset.theme === id))
+  try {
+    localStorage.setItem(THEME_KEY, id)
+  } catch {}
+  view.requestMeasure()
+}
+
+applyTheme(readTheme())
+
+function showMenu(open: boolean) {
+  themeMenu.hidden = !open
+  themeButton.setAttribute('aria-expanded', String(open))
+  if (open) {
+    const box = control.getBoundingClientRect()
+    themeMenu.style.top = `${box.bottom + 6}px`
+    themeMenu.style.left = `${box.left}px`
+  }
+}
+
+themeMenu.addEventListener('mousedown', (event) => event.preventDefault())
+themeMenu.addEventListener('click', (event) => {
+  const id = (event.target as HTMLElement).closest('button')?.dataset.theme
+  if (id) applyTheme(id)
+  showMenu(false)
+})
+document.addEventListener('mousedown', (event) => {
+  if (!themeMenu.hidden && !control.contains(event.target as Node) && !themeMenu.contains(event.target as Node)) showMenu(false)
+})
+window.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape' && !themeMenu.hidden) showMenu(false)
+})
+
 control.addEventListener('mousedown', (event) => event.preventDefault())
 control.addEventListener('click', (event) => {
   const action = (event.target as HTMLElement).closest('button')?.dataset.zoom
   if (action === 'in') applyZoom(zoom + ZOOM_STEP)
   else if (action === 'out') applyZoom(zoom - ZOOM_STEP)
   else if (action === 'reset') applyZoom(1)
+  else if (action === 'theme') showMenu(themeMenu.hidden)
 })
 
 window.addEventListener(
